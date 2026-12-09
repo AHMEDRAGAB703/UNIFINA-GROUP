@@ -6,6 +6,7 @@ const pool = mysql.createPool({
   user: config.db.user,
   password: config.db.password,
   database: config.db.name,
+  allowPublicKeyRetrieval: true,
 
   waitForConnections: true, // if all lines are busy, wait in a queue
   connectionLimit: 10,      // at most 10 lines open at once
