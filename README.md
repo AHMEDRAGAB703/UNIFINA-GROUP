@@ -4,7 +4,7 @@
 
 The Unifina Group HR Management System is a full-stack web application developed as an academic project to simulate the internal human resources infrastructure of a fictional Egyptian financial services company. The system provides a secure, role-based platform for HR personnel to manage employee records, monitor attendance, and analyze workforce data across two corporate branches.
 
-The application is built on a three-tier architecture: a relational MySQL database, a Python FastAPI backend, and a multi-page HTML/CSS/JavaScript frontend. Authentication is handled via JSON Web Tokens (JWT), and all HR-sensitive data is protected behind role-based access control.
+The application is built on a three-tier architecture: a relational MySQL database, a Node.js (Express) backend, and a multi-page HTML/CSS/JavaScript frontend. Authentication is handled via JSON Web Tokens (JWT), and all HR-sensitive data is protected behind role-based access control.
 
 ---
 
@@ -28,14 +28,14 @@ Client Browser
       |
       | HTTP Requests (JSON)
       v
-FastAPI Backend (Python)
+Express Backend (Node.js)
       |
       | SQL Queries
       v
 MySQL Database (unifina_group)
 ```
 
-The frontend communicates exclusively with the FastAPI backend. The database is never exposed directly to the client. All business logic, authentication, and data validation occur on the backend layer.
+The frontend communicates exclusively with the Express backend. The database is never exposed directly to the client. All business logic, authentication, and data validation occur on the backend layer.
 
 ---
 
@@ -44,15 +44,13 @@ The frontend communicates exclusively with the FastAPI backend. The database is 
 | Layer | Technology | Version |
 |---|---|---|
 | Database | MySQL Community Server | 8.0.46 |
-| Backend Framework | FastAPI | 0.136.1 |
-| Backend Runtime | Python | 3.12.9 |
-| Server | Uvicorn (ASGI) | 0.46.0 |
-| Data Validation | Pydantic | 2.13.4 |
-| Authentication | python-jose (JWT) | 3.5.0 |
-| Password Storage | passlib (bcrypt) | 1.7.4 |
-| Database Driver | mysql-connector-python | 9.7.0 |
-| PDF Export | fpdf2 | 2.8.7 |
-| Excel Export | openpyxl | 3.1.5 |
+| Backend Runtime | Node.js | 20 or higher (developed on 26.13.0) |
+| Backend Framework | Express | 5.3.0 |
+| Database Driver | mysql2 (connection pool) | 3.26.1 |
+| Authentication | jsonwebtoken (JWT) | 9.0.3 |
+| Password Hashing | bcryptjs | latest at install time |
+| Cross-Origin Policy | cors | 2.8.6 |
+| Configuration | dotenv | 18.0.10 |
 | Frontend | HTML5, CSS3, JavaScript (ES6+) | — |
 | Typography | Google Fonts (Playfair Display, Inter) | — |
 | Photography | Unsplash (free license) | — |
@@ -86,14 +84,14 @@ The schema also includes seven database views for pre-joined reporting queries, 
 
 ## Backend API
 
-The API is served at `http://127.0.0.1:8000` in development. Full interactive documentation is available at `/docs` via FastAPI's built-in Swagger UI.
+The API is served at `http://127.0.0.1:8000` in development. The same Express server also serves the frontend files. The backend was migrated from Python FastAPI to Node.js without changing any URL or response format, so the frontend works unmodified. Interactive Swagger documentation (`/docs`) existed only in the FastAPI version and is not available now.
 
 ### Authentication Endpoints
 
 | Method | Endpoint | Access | Description |
 |---|---|---|---|
 | POST | `/api/auth/login` | Public | Authenticate and receive a JWT token |
-| POST | `/api/auth/signup` | Admin code required | Create a new HR account |
+| POST | `/api/auth/signup?admin_code=...` | Admin code required | Create a new HR account (the code is mandatory) |
 
 ### Public Endpoints
 
@@ -151,11 +149,14 @@ The `/api/hr/employees/` endpoint supports the following query parameters:
 
 | Concern | Implementation |
 |---|---|
-| Password storage | Passwords are stored as plain text in the development database. Production deployment should replace this with bcrypt hashing via passlib. |
+| Password storage | Passwords are hashed with bcrypt. Accounts that still hold a plain-text password are upgraded to a hash automatically on their first successful login. |
 | Authentication | JWT tokens are issued on login with an 8-hour expiration window. |
 | Authorization | All HR endpoints verify the JWT token and check that the role claim is `hr` or `admin`. Requests with missing, expired, or invalid tokens receive a 401 or 403 response. |
 | Frontend guard | The HR dashboard JavaScript checks for a valid token in localStorage on page load and redirects unauthenticated users to the login page immediately. |
-| HR account creation | New HR accounts require a secret admin code in addition to the registration form fields. |
+| HR account creation | New HR accounts require the secret admin code. Requests that omit the code are rejected with 403. |
+| SQL injection | Every query uses parameter placeholders; user input is never concatenated into SQL. |
+| Input validation | Required fields and email format are checked before any database access (422 on failure). |
+| Secrets | Database credentials, `SECRET_KEY`, `SCANNER_SECRET` and the admin code live in `backend-node/.env`, which is excluded from Git. |
 | Database exposure | The database is never accessible from the frontend. All data flows through the backend API. |
 
 ---
@@ -165,24 +166,30 @@ The `/api/hr/employees/` endpoint supports the following query parameters:
 ```
 unifina/
 |
-|-- backend/
-|   |-- main.py                  # Application entry point and router registration
-|   |-- config.py                # Environment variable loading and constants
-|   |-- database.py              # MySQL connection factory
-|   |-- requirements.txt         # Python dependency list
+|-- backend-node/
+|   |-- server.js                # Entry point: CORS, JSON parsing, routes, static files, error handler
+|   |-- config.js                # Reads .env and exposes all settings
+|   |-- database.js              # MySQL connection pool
+|   |-- package.json             # Dependency list and start scripts
 |   |-- .env                     # Secret keys and database credentials (not committed)
 |   |
 |   |-- middleware/
-|   |   |-- auth_guard.py        # JWT verification and role enforcement
+|   |   |-- authGuard.js         # JWT verification and role enforcement
 |   |
-|   |-- routers/
-|   |   |-- auth.py              # Login and signup endpoints
-|   |   |-- employees.py         # Employee CRUD and filtering
-|   |   |-- attendance.py        # Attendance logs, late report, RFID scan
-|   |   |-- public.py            # Public team and contact endpoints
+|   |-- routes/
+|   |   |-- auth.js              # Login and signup endpoints
+|   |   |-- employees.js         # Employee list, filters and profile
+|   |   |-- attendance.js        # Attendance logs, late report, RFID scan
+|   |   |-- public.js            # Public team and contact endpoints
 |   |
-|   |-- schemas/
-|       |-- user.py              # Pydantic request and response models
+|   |-- utils/
+|   |   |-- httpError.js         # Error type carrying status and message
+|   |   |-- validate.js          # Input validation helpers
+|   |
+|   |-- scripts/
+|       |-- test-db.js           # Manual database connection test
+|
+|-- backend/                     # Legacy FastAPI version, kept for reference only
 |
 |-- frontend/
 |   |-- index.html
@@ -209,9 +216,9 @@ unifina/
 
 ### Prerequisites
 
-- Python 3.10 or higher
+- Node.js 20 or higher (includes npm)
 - MySQL 8.0 or higher
-- A terminal with pip available
+- A terminal
 
 ### Step 1 — Database Setup
 
@@ -233,56 +240,42 @@ VALUES ('hr@unifina.com.eg', '1234', 'HR Manager', 'hr');
 
 ### Step 2 — Backend Setup
 
-Navigate to the project root and create a virtual environment:
+Open a terminal in the `backend-node` folder and install the dependencies:
 
 ```bash
-python -m venv venv
+cd backend-node
+npm install
 ```
 
-Activate it:
-
-```bash
-# Windows
-venv\Scripts\activate
-
-# macOS / Linux
-source venv/bin/activate
-```
-
-Install dependencies:
-
-```bash
-pip install -r backend/requirements.txt
-```
-
-Create the environment file at `backend/.env`:
+Create the environment file at `backend-node/.env`:
 
 ```
-DATABASE_URL=mysql+mysqlconnector://root:YOUR_PASSWORD@localhost/unifina_group
-SECRET_KEY=unifina-super-secret-key-2025
-SCANNER_SECRET=rfid-scanner-key-2025
+PORT=8000
+DB_HOST=localhost
+DB_USER=root
+DB_PASSWORD=YOUR_PASSWORD
+DB_NAME=unifina_group
+SECRET_KEY=change-this-secret-key
+SCANNER_SECRET=change-this-scanner-key
+ADMIN_SIGNUP_CODE=change-this-admin-code
 ```
 
-Replace `YOUR_PASSWORD` with your MySQL root password.
+Replace `YOUR_PASSWORD` with your MySQL root password and choose your own secret values. The `.env` file is never committed to Git.
 
 ### Step 3 — Run the Application
 
 ```bash
-cd backend
-uvicorn main:app --reload
+npm run dev     # development: restarts automatically when files change
+npm start       # run once
 ```
 
-The API and frontend will both be served at:
+The API and frontend are both served at:
 
 ```
 http://127.0.0.1:8000
 ```
 
-API documentation is available at:
-
-```
-http://127.0.0.1:8000/docs
-```
+Optional: verify the database connection with `node scripts/test-db.js`.
 
 ---
 
@@ -290,7 +283,7 @@ http://127.0.0.1:8000/docs
 
 | Account | Email | Password |
 |---|---|---|
-| HR Manager | hr@unifina.com.eg | 1234 |
+| HR Manager | hr@unifina.com.eg | 1234 (stored as a bcrypt hash after the first login) |
 
 To create additional HR accounts, navigate to `/signup.html` and enter the admin code when prompted.
 
@@ -302,7 +295,9 @@ The attendance system is designed to support both physical RFID card scanning an
 
 The RFID scan endpoint at `POST /api/hr/attendance/rfid-scan` accepts a card UID and a shared scanner secret. It automatically determines whether the scan is a check-in or check-out based on the employee's most recent record for that day. Scans from unregistered or inactive cards are logged to the `rfid_unknown_scans` table and flagged for HR review.
 
-The database stored procedure `sp_process_rfid_scan` handles the full scan processing logic at the database level, including late arrival detection based on the employee's assigned shift start time.
+The Express route performs the scan processing itself (card lookup, check-in or check-out decision, late detection, insert). The database stored procedure `sp_process_rfid_scan` still exists in the schema but is not called by the Node backend.
+
+**Known limitation:** the route marks a check-in as late when the hour is 9 or later and the minute is greater than 15, so a 10:05 arrival counts as on time. This matches the original FastAPI behavior and should be replaced with a total-minutes comparison.
 
 ---
 
@@ -315,3 +310,14 @@ This project was developed as a university graduation project. The company, empl
 ## License
 
 This project is submitted for academic evaluation. All code is original work produced for university coursework. The fictional company name, employee data, and organizational structure are created solely for demonstration purposes and bear no relation to any real entity.
+
+---
+
+## Migration Notes
+
+The backend was rewritten from FastAPI (Python) to Express (Node.js) with identical endpoints and JSON output. Differences:
+
+- A missing `Authorization` header now returns 401 instead of 422.
+- Passwords are now hashed with bcrypt, so the legacy FastAPI backend (which compares plain text) can no longer log in accounts that have been upgraded.
+- The admin code on signup is now mandatory.
+- PDF/Excel export libraries from the original dependency list are not used by the current API and were not carried over.
